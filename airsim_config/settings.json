@@ -1,14 +1,31 @@
 {
   "SettingsVersion": 1.2,
   "SimMode": "Multirotor",
+  "ClockType": "SteppableClock",
+  "OriginGeopoint": {
+    "Latitude": 37.421907288412925,
+    "Longitude": -122.0845403122205,
+    "Altitude": 0
+  },
   "Vehicles": {
     "PX4": {
       "VehicleType": "PX4Multirotor",
       "UseSerial": false,
-      "UdpIp": "172.20.155.128",
-      "UdpPort": 14560,
+      "LockStep": true,
+      "UseTcp": true,
+      "TcpPort": 4560,
       "LocalHostIp": "0.0.0.0",
+      "ControlIp": "remote",
+      "ControlPortLocal": 14540,
+      "ControlPortRemote": 14580,
       "AutoCreate": true,
+      "Parameters": {
+        "NAV_RCL_ACT": 0,
+        "NAV_DLL_ACT": 0,
+        "COM_OBL_ACT": 1,
+        "COM_RC_IN_MODE": 4,
+        "EKF2_ABL_LIM": 0.8
+      },
       "Cameras": {
         "StereoCameraLeft": {
           "CaptureSettings": [
@@ -57,6 +74,23 @@
           "Pitch": 0,
           "Roll": 0,
           "Yaw": 0
+        },
+        "chase": {
+          "CaptureSettings": [
+            {
+              "ImageType": 0,
+              "Width": 960,
+              "Height": 540,
+              "FOV_Degrees": 80,
+              "MotionBlurAmount": 0
+            }
+          ],
+          "X": -4.2,
+          "Y": 0,
+          "Z": -1.7,
+          "Pitch": -14,
+          "Roll": 0,
+          "Yaw": 0
         }
       },
       "Sensors": {
@@ -65,10 +99,24 @@
           "Enabled": true,
           "NumberOfChannels": 16,
           "RotationsPerSecond": 10,
-          "PointsPerSecond": 10000,
+          "PointsPerSecond": 60000,
+          "Range": 100,
+          "VerticalFOVUpper": 15,
+          "VerticalFOVLower": -45,
+          "HorizontalFOVStart": -180,
+          "HorizontalFOVEnd": 180,
+          "DataFrame": "SensorLocalFrame",
+          "DrawDebugPoints": false,
           "X": 0,
           "Y": 0,
-          "Z": -1
+          "Z": -0.15,
+          "Roll": 0,
+          "Pitch": 0,
+          "Yaw": 0
+        },
+        "Imu": {
+          "SensorType": 2,
+          "Enabled": true
         },
         "Barometer": {
           "SensorType": 1,

@@ -74,8 +74,12 @@ class MissionAbortReq(BaseModel):
 
 
 class MissionGotoReq(BaseModel):
-    lat: float
-    lng: float
+    # Either a geo-map click (lat/lng) or a nav-frame target in metres (x north, y east), e.g. from
+    # the anchored SLAM map.
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    x: Optional[float] = None
+    y: Optional[float] = None
     altitude_m: float = Field(10.0, gt=0.1, description="Meters AGL (converted to NED z<0).")
 
 
@@ -386,7 +390,12 @@ def mission_goto(req: MissionGotoReq):
     yaw_deg = get_fake_gps_yaw_deg()
     offset_xy = get_fake_gps_offset_xy_m()
 
-    x, y = latlng_to_airsim_xy(req.lat, req.lng, origin, yaw_deg=yaw_deg, offset_xy_m=offset_xy)
+    if req.x is not None and req.y is not None:
+        x, y = float(req.x), float(req.y)
+    elif req.lat is not None and req.lng is not None:
+        x, y = latlng_to_airsim_xy(req.lat, req.lng, origin, yaw_deg=yaw_deg, offset_xy_m=offset_xy)
+    else:
+        raise HTTPException(status_code=422, detail="Give lat/lng or x/y.")
     z_ned = -abs(float(req.altitude_m))
 
     start_drone()
@@ -397,8 +406,10 @@ def mission_goto(req: MissionGotoReq):
         send_mission_abort(mission_id="")
     except Exception:
         pass
-    send_slam_mode("localization")
-    set_slam_state("localization")
+    if get_slam_state() != "localization":
+        # Only on the transition: LIO-SAM saves its map when it gets this command.
+        send_slam_mode("localization")
+        set_slam_state("localization")
     send_drone_mode("explore")
     send_goto(float(x), float(y), float(z_ned))
     return {"ok": True, "target": {"x": float(x), "y": float(y), "z": float(z_ned)}}
@@ -431,22 +442,40 @@ async def drone_pose_geo():
         except Exception as e:
             raise HTTPException(status_code=503, detail=f"AirSim not reachable: {type(e).__name__}: {e}")
 
-    lat, lng = airsim_xy_to_latlng(float(pose["x"]), float(pose["y"]), origin, yaw_deg=yaw_deg, offset_xy_m=offset_xy)
-    return {
+    def geo(p: dict) -> dict:
+        la, ln = airsim_xy_to_latlng(float(p["x"]), float(p["y"]), origin, yaw_deg=yaw_deg, offset_xy_m=offset_xy)
+        return {"x": float(p["x"]), "y": float(p["y"]), "z": float(p.get("z", 0.0)),
+                "yaw_deg": float(p.get("yaw_deg", p.get("yaw", 0.0))), "lat": la, "lng": ln}
+
+    # Show the nav pose: the SLAM-driven position the drone actually steers by.
+    # The flight controller's own pose and the simulator ground truth are included for comparison.
+    shown = geo(pose.get("nav") or pose)
+    out = {
         "ok": True,
         "origin": {"lat": origin.lat0, "lng": origin.lng0},
         "yaw_deg": yaw_deg,
         "offset_x_m": offset_xy[0],
         "offset_y_m": offset_xy[1],
-        "x": float(pose["x"]),
-        "y": float(pose["y"]),
-        "z": float(pose.get("z", 0.0)),
-        "yaw_drone_deg": float(pose.get("yaw_deg", pose.get("yaw", 0.0))),
-        "lat": lat,
-        "lng": lng,
+        "x": shown["x"],
+        "y": shown["y"],
+        "z": shown["z"],
+        "yaw_drone_deg": shown["yaw_deg"],
+        "lat": shown["lat"],
+        "lng": shown["lng"],
+        "nav_source": (pose.get("nav") or {}).get("source", "vehicle"),
+        "vehicle": geo(pose),
         "has_collided": bool(pose.get("has_collided", False)),
         "collision_time_stamp": float(pose.get("collision_time_stamp", 0.0)),
+        # drone_motion status (absent when the pose came straight from AirSim RPC).
+        "task": pose.get("task"),
+        "task_phase": pose.get("task_phase"),
+        "mode": pose.get("mode"),
+        "flight_backend": pose.get("backend"),
     }
+    if pose.get("truth"):
+        out["truth"] = geo(pose["truth"])
+        out["nav_err_m"] = pose.get("nav_err_m")
+    return out
 
 
 @router.get("/calibration")

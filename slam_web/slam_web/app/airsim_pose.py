@@ -11,13 +11,18 @@ side effects and keep changes isolated.
 """
 
 import math
+import json
 import os
 import threading
+import time
 from typing import Any, Optional
 
 import airsim
 
-AIRSIM_DRONE_IP = os.getenv("AIRSIM_DRONE_IP", "172.20.144.1")
+from .shared_paths import AIRSIM_POSE_FILE
+
+# AIRSIM_DRONE_IP is the older name, kept for existing setups.
+AIRSIM_DRONE_IP = os.getenv("AIRSIM_DRONE_IP") or os.getenv("AIRSIM_IP", "127.0.0.1")
 
 _tls = threading.local()
 
@@ -44,7 +49,18 @@ def get_airsim_pose() -> dict[str, Any]:
       - x: forward/north
       - y: right/east
       - z: down (negative is up)
+
+    Uses the pose drone_motion publishes when it is fresh (one connection to the flight
+    controller, works for every FLIGHT_BACKEND); falls back to AirSim RPC otherwise.
     """
+    try:
+        d = json.loads(AIRSIM_POSE_FILE.read_text())
+        if abs(time.monotonic() - float(d.get("ts", 0.0))) < 1.0:
+            return d
+    except Exception:
+        pass
+    if os.getenv("FLIGHT_BACKEND", "airsim").strip().lower() != "airsim":
+        raise RuntimeError("drone_motion is not publishing a pose (is it running?)")
     c = _get_client()
     s = c.getMultirotorState()
     p = s.kinematics_estimated.position

@@ -1,0 +1,96 @@
+# LIO-SAM parameters for AirSim (generated from LIO-SAM/config/params.yaml, ros2 branch).
+/**:
+  ros__parameters:
+
+    # Topics
+    pointCloudTopic: "/points"  # from airsim_lio_bridge lidar_converter (adds ring/time)
+    imuTopic: "/imu/data"  # from airsim_lio_bridge imu_converter (FLU / ENU)
+    odomTopic: "odometry/imu"                    # IMU pre-preintegration odometry, same frequency as IMU
+    gpsTopic: "odometry/gpsz"                    # GPS odometry topic from navsat, see module_navsat.launch file
+
+    # Frames
+    lidarFrame: "lidar_link"  # coincident with base_link (static TF in the launch file); see the launch file
+    baselinkFrame: "base_link"
+    odometryFrame: "odom"
+    mapFrame: "map"
+
+    # GPS Settings
+    useImuHeadingInitialization: false           # if using GPS data, set to "true"
+    useGpsElevation: false                       # if GPS elevation is bad, set to "false"
+    gpsCovThreshold: 2.0                         # m^2, threshold for using GPS data
+    poseCovThreshold: 25.0                       # m^2, threshold for using GPS data
+
+    # Export settings
+    savePCD: false                               # https://github.com/TixiaoShan/LIO-SAM/issues/3
+    savePCDDirectory: "/.slam_web/lio_sam/map/"  # under $HOME; LIO-SAM deletes and recreates it
+
+    # Sensor Settings
+    sensor: velodyne  # AirSim lidar converted to the Velodyne point layout
+    N_SCAN: 16  # = NumberOfChannels in airsim_config/settings.json
+    Horizon_SCAN: 375  # = PointsPerSecond / (NumberOfChannels * RotationsPerSecond) = 60000 / (16 * 10)
+    downsampleRate: 1                            # default: 1. Downsample your data if too many
+    # points. i.e., 16 = 64 / 4, 16 = 16 / 1
+    lidarMinRange: 0.5                           # default: 1.0, minimum lidar range to be used
+    lidarMaxRange: 100.0  # = lidar Range in settings.json
+
+    # IMU Settings
+    imuAccNoise: 1.0e-02  # AirSim default IMU noise is small; these are deliberately conservative
+    imuGyrNoise: 1.0e-03
+    imuAccBiasN: 1.0e-04
+    imuGyrBiasN: 1.0e-05
+
+    imuGravity: 9.80665
+    imuRPYWeight: 0.01
+
+    # IMU and lidar are both converted to the FLU body frame by airsim_lio_bridge.
+    # The small lever arm (lidar 0.15 m above the IMU) is ignored here and handled in slam_web (SLAM_LIDAR_OFF_*).
+    extrinsicTrans:  [ 0.0,  0.0,  0.0 ]
+    extrinsicRot:    [ 1.0,  0.0,  0.0,
+                       0.0,  1.0,  0.0,
+                       0.0,  0.0,  1.0 ]
+    extrinsicRPY:    [ 1.0,  0.0,  0.0,
+                       0.0,  1.0,  0.0,
+                       0.0,  0.0,  1.0 ]
+
+    # LOAM feature threshold
+    edgeThreshold: 1.0
+    surfThreshold: 0.1
+    edgeFeatureMinValidNum: 5  # AirSim: 16 sparse rings; ground/roof planes carry the match (default 10)
+    surfFeatureMinValidNum: 100
+
+    # voxel filter paprams
+    odometrySurfLeafSize: 0.4                     # default: 0.4 - outdoor, 0.2 - indoor
+    mappingCornerLeafSize: 0.2                    # default: 0.2 - outdoor, 0.1 - indoor
+    mappingSurfLeafSize: 0.4                      # default: 0.4 - outdoor, 0.2 - indoor
+
+    # robot motion constraint (in case you are using a 2D robot)
+    z_tollerance: 1000.0                          # meters
+    rotation_tollerance: 1000.0                   # radians
+
+    # CPU Params
+    numberOfCores: 4  # mapping optimization threads (default)
+    mappingProcessInterval: 0.15  # seconds (default)
+
+    # Surrounding map
+    surroundingkeyframeAddingDistThreshold: 1.0   # meters, regulate keyframe adding threshold
+    surroundingkeyframeAddingAngleThreshold: 0.2  # radians, regulate keyframe adding threshold
+    surroundingKeyframeDensity: 2.0               # meters, downsample surrounding keyframe poses   
+    surroundingKeyframeSearchRadius: 50.0  # meters, scan-to-map radius (default)
+    # (when loop closure disabled)
+
+    # Loop closure
+    loopClosureEnableFlag: false  # off as a precaution: one lap jumped as it closed its loop (not isolated from the clock bug)
+    loopClosureFrequency: 0.2  # Hz (was 1.0)
+    surroundingKeyframeSize: 50                   # submap size (when loop closure enabled)
+    historyKeyframeSearchRadius: 15.0             # meters, key frame that is within n meters from
+    # current pose will be considerd for loop closure
+    historyKeyframeSearchTimeDiff: 30.0           # seconds, key frame that is n seconds older will be
+    # considered for loop closure
+    historyKeyframeSearchNum: 25                  # number of hostory key frames will be fused into a
+    # submap for loop closure
+    historyKeyframeFitnessScore: 0.3              # icp threshold, the smaller the better alignment
+
+    # Visualization
+    globalMapVisualizationSearchRadius: 150.0  # meters, published map radius (was 1000)
+    globalMapVisualizationPoseDensity: 2.0        # meters, global map visualization keyframe density
+    globalMapVisualizationLeafSize: 0.25          # meters, global map visualization cloud density

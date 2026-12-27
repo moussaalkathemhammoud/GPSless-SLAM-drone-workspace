@@ -133,7 +133,7 @@ def start_mission_pair_recording() -> dict:
                         continue
                     ax_body, ay_body, ayaw_deg, air_ts = air
                     # Basic freshness check for AirSim pose file.
-                    if (time.time() - float(air_ts)) > float(freshness_s):
+                    if abs(time.monotonic() - float(air_ts)) > float(freshness_s):
                         time.sleep(interval_s)
                         continue
 

@@ -15,7 +15,9 @@ from .drone_control import (
     send_hover,
     send_drone_mode,
     send_mission_abort,
+    send_slam_reset,
 )
+from .slam_backend import get_backend
 from .slam_control import send_slam_mode   # ✅ NEW (controls ORB-SLAM bridge)
 from .slam_session import get_slam_state, set_slam_state
 from .mission_pair_recorder import stop_mission_pair_recording
@@ -95,7 +97,7 @@ def _slam_axes_locked() -> tuple[str, str]:
     """
     import os
 
-    raw = os.getenv("SLAM_ALIGN_AXES", "x,z").strip().lower().replace(" ", "")
+    raw = os.getenv("SLAM_ALIGN_AXES", get_backend().align_axes).strip().lower().replace(" ", "")
     if raw in ("auto", "best"):
         return ("auto", "auto")
     a, b = "x", "z"
@@ -280,8 +282,8 @@ def _inc_calib_counter(name: str, inc: int = 1) -> None:
 
 
 def _wait_until_close(target_x: float, target_y: float, tol_m: float, timeout_s: float) -> bool:
-    t0 = time.time()
-    while time.time() - t0 < timeout_s and not _calib_stop.is_set():
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout_s and not _calib_stop.is_set():
         pose = _read_airsim_pose_for_align()
         if pose is None:
             time.sleep(0.05)
@@ -295,8 +297,9 @@ def _wait_until_close(target_x: float, target_y: float, tol_m: float, timeout_s:
 
 
 def _slam_axes_for_calibration_locked() -> tuple[Literal["x", "y", "z"], Literal["x", "y", "z"]]:
-    # Per requirement: calibration solve uses locked axes (x,z).
-    return ("x", "z")
+    # Calibration solve uses the backend's ground-plane axes (ORB-SLAM3: x,z; LIO-SAM: x,y).
+    a, b = get_backend().align_axes.split(",")
+    return (a, b)  # type: ignore[return-value]
 
 
 def _slam_axes_for_calibration() -> tuple[Literal["x", "y", "z"], Literal["x", "y", "z"]] | Literal["auto"]:
@@ -305,7 +308,7 @@ def _slam_axes_for_calibration() -> tuple[Literal["x", "y", "z"], Literal["x", "
       SLAM_CALIB_AXES=auto  -> choose best axis pairing
       SLAM_CALIB_AXES=x,z   -> locked (default)
     """
-    raw = str(os.getenv("SLAM_CALIB_AXES", "x,z")).strip().lower().replace(" ", "")
+    raw = str(os.getenv("SLAM_CALIB_AXES", get_backend().align_axes)).strip().lower().replace(" ", "")
     if raw in ("auto", "best"):
         return "auto"
     parts = [p for p in raw.split(",") if p]
@@ -544,9 +547,9 @@ def calibrate_run():
             send_calib_static_run(side_m=float(side), z=float(z_ned), speed_mps=float(goto_v), laps=int(laps), hover_s=float(hover_s))
 
             last_corner = None
-            t_start = time.time()
+            t_start = time.monotonic()
             overall_timeout_s = max(60.0, float(laps) * 4.0 * float(timeout_s))
-            while not _calib_stop.is_set() and (time.time() - t_start) < overall_timeout_s:
+            while not _calib_stop.is_set() and (time.monotonic() - t_start) < overall_timeout_s:
                 st = _read_calib_motion_status()
                 phase = str(st.get("phase")) if st.get("phase") is not None else None
                 if phase == "hover":
@@ -764,10 +767,10 @@ def test_forward(req: ForwardTestReq):
     send_forward(dist_m=dist_m, speed_mps=speed_mps, z=z_ned)
 
     # Wait until AirSim has moved ~dist_m (or timeout).
-    t0 = time.time()
+    t0 = time.monotonic()
     timeout_s = max(8.0, (dist_m / speed_mps) * 2.5 + 5.0)
     reached = False
-    while (time.time() - t0) < timeout_s:
+    while (time.monotonic() - t0) < timeout_s:
         air = _read_airsim_pose_raw()
         ax = float(air.get("x", 0.0))
         ay = float(air.get("y", 0.0))
@@ -1004,8 +1007,8 @@ def calibrate_start():
         pass
 
     # Wait briefly for SLAM UDP to start streaming with sender timestamps.
-    t0 = time.time()
-    while time.time() - t0 < 3.0:
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < 3.0:
         udp = get_udp_stats()
         try:
             if int(udp.get("packets", 0) or 0) > 0 and str(latest_pose.get("ts_source", "arrival")) == "sender":
@@ -1053,9 +1056,9 @@ def calibrate_start():
 
             # Pair capture loop: poll while calibration motion runs.
             last_sample: tuple[float, float] | None = None
-            t_start = time.time()
+            t_start = time.monotonic()
             overall_timeout_s = max(30.0, float(repeats) * 4.0 * (float(side_m) / max(0.2, float(speed_mps))) * 2.0)
-            while not _calib_stop.is_set() and (time.time() - t_start) < overall_timeout_s:
+            while not _calib_stop.is_set() and (time.monotonic() - t_start) < overall_timeout_s:
                 phase = _read_calib_motion_phase()
                 # Do NOT capture during hover/rotate phases.
                 if phase == "forward":
@@ -1213,13 +1216,20 @@ def start_all():
     # To avoid applying stale transforms, reset alignment pairs + transform on start.
     reset_pairs()
     reset_transform()
-    start_slam()
+    res = start_slam()
     start_drone()
+    # drone_motion navigates on the SLAM pose: anchor the nav frame to the new SLAM session.
+    send_slam_reset()
+    # New SLAM session: start a fresh flown path on the map.
+    from .map_routes import TRAIL
+    TRAIL.clear()
     send_slam_mode("mapping")
     # Ensure mapping resumes if the drone was previously stopped (explore mode).
     send_drone_mode("mapping")
     set_slam_state("mapping")
-    return {"ok": True, "msg": "SLAM + Drone started (alignment reset)"}
+    if not res.get("ok") and "already running" not in str(res.get("msg", "")):
+        return {"ok": False, "msg": f"Drone started, but {res.get('msg')}", "slam": res}
+    return {"ok": True, "msg": "SLAM + Drone started (alignment reset)", "slam": res}
 
 @router.post("/stop")
 def stop_all():
@@ -1380,7 +1390,7 @@ def align_wizard_status():
     try:
         ts = float(pose.get("ts", 0.0) or 0.0)
         if ts > 0:
-            pose_age = time.time() - ts
+            pose_age = time.monotonic() - ts
     except Exception:
         pose_age = None
     return {
@@ -1492,7 +1502,7 @@ def _auto_align_worker() -> None:
 
             pose = _read_airsim_pose_raw()
             ts = float(pose.get("ts", 0.0) or 0.0)
-            if ts <= 0.0 or (time.time() - ts) > params["freshness_s"]:
+            if ts <= 0.0 or abs(time.monotonic() - ts) > params["freshness_s"]:
                 time.sleep(params["interval_s"])
                 continue
 
@@ -1770,7 +1780,7 @@ def _read_slam_pose_for_snap(freshness_s: float) -> tuple[float, float, float, f
         yaw = float(latest_pose.get("yaw", 0.0))
         ts = float(latest_pose.get("ts", 0.0) or 0.0)
         if ts <= 0.0:
-            ts = time.time()
+            ts = time.monotonic()
         return (sx, sy, sz, yaw, ts)
     except Exception:
         return None

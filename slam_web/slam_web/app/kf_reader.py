@@ -1,8 +1,10 @@
 from pathlib import Path
 import math
 
-ORB_SLAM3_ROOT = Path.home() / "ORB_SLAM3"
-KF_FILE = ORB_SLAM3_ROOT / "live_keyframes.tum"
+from .slam_backend import get_backend
+
+# Written by the SLAM backend (ORB-SLAM3 bridge or the LIO-SAM slam_web_bridge node).
+KF_FILE = get_backend().keyframe_file
 
 _base: tuple[float, float, float, float] | None = None  # (t0, tx0, ty0, tz0)
 

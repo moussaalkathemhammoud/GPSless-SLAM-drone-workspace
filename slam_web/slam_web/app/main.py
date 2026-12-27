@@ -7,6 +7,7 @@ from pathlib import Path
 from .slam_process import start_slam, stop_slam
 from .slam_routes import router as slam_router
 from .mission_routes import router as mission_router
+from .map_routes import router as map_router
 from .udp_listener import start_udp_listener
 from .drone_process import stop_drone
 from .static_geo_init import init_static_origin_at_spawn
@@ -20,6 +21,17 @@ app.add_middleware(
 )
 app.include_router(slam_router)
 app.include_router(mission_router)
+app.include_router(map_router)
+
+
+@app.middleware("http")
+async def revalidate_frontend(request, call_next):
+    """Browsers must ask before reusing the UI files, or they keep running an old version after an update."""
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/frontend/"):
+        response.headers.setdefault("Cache-Control", "no-cache")
+    return response
+
 
 # ---------- Path-safe frontend mounting ----------
 BASE_DIR = Path(__file__).resolve().parent.parent  # slam_web/

@@ -1,0 +1,28 @@
+diff --git a/ros2/src/airsim_ros_pkgs/CMakeLists.txt b/ros2/src/airsim_ros_pkgs/CMakeLists.txt
+index 6d961a43..cd0180bf 100644
+--- a/ros2/src/airsim_ros_pkgs/CMakeLists.txt
++++ b/ros2/src/airsim_ros_pkgs/CMakeLists.txt
+@@ -59,6 +59,9 @@ ament_target_dependencies(pd_position_controller_simple
+   nav_msgs
+   geometry_msgs
+   airsim_interfaces
++  tf2
++  tf2_ros
++  tf2_geometry_msgs
+ )
+ 
+ add_library(airsim_ros src/airsim_ros_wrapper.cpp)
+@@ -69,7 +72,13 @@ ament_target_dependencies(airsim_ros
+   geometry_msgs
+   nav_msgs
+   image_transport
++  tf2
+   tf2_ros
++  tf2_sensor_msgs
++  tf2_geometry_msgs
++  geographic_msgs
++  mavros_msgs
++  std_srvs
+   cv_bridge
+   airsim_interfaces
+ )

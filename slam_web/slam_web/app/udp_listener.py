@@ -4,8 +4,27 @@ import math
 import time
 from typing import Any
 import os
+import ipaddress
 
-UDP_BIND_IP = os.getenv("SLAM_UDP_BIND_IP", "127.0.0.1")
+from .slam_backend import get_backend
+from .slam_packet import parse as parse_slam_packet
+
+# LIO-SAM runs in a Docker Desktop container, which reaches this WSL distro only via its IP (not
+# 127.0.0.1), so listen on all interfaces for it. Packets from non-private addresses are dropped.
+UDP_BIND_IP = os.getenv("SLAM_UDP_BIND_IP", "0.0.0.0" if get_backend().name == "lio_sam" else "127.0.0.1")
+
+
+def _sender_allowed(addr: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return False
+    return ip.is_loopback or ip.is_private
+SLAM_POSE_FWD_IP = os.getenv("SLAM_POSE_FWD_IP", "127.0.0.1")
+try:
+    SLAM_POSE_FWD_PORT = int(os.getenv("SLAM_POSE_FWD_PORT", "5006"))
+except Exception:
+    SLAM_POSE_FWD_PORT = 5006
 try:
     UDP_PORT = int(os.getenv("SLAM_UDP_PORT", "5005"))
 except Exception:
@@ -121,7 +140,7 @@ def get_udp_stats() -> dict[str, Any]:
         segments = len([seg for seg in _trajectory_segments if seg])
     age_s = None
     if _last_udp_time:
-        age_s = time.time() - _last_udp_time
+        age_s = time.monotonic() - _last_udp_time
     return {
         "udp_port": UDP_PORT,
         "udp_bind_ip": UDP_BIND_IP,
@@ -152,47 +171,39 @@ def udp_loop():
         _bind_error = f"{type(e).__name__}: {e}"
         return
 
+    fwd = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    default_frame = get_backend().frame
     while True:
-        data, _ = sock.recvfrom(1024)
-        try:
-            parts = list(map(float, data.decode().split()))
-            if len(parts) < 4:
-                continue
-            x, y, z, yaw = parts[:4]
-            ts_source = "arrival"
-            ts_sender = None
-            if len(parts) >= 5:
-                ts_sender = float(parts[4])
-                # Heuristic: sender timestamps should be "epoch seconds" (order 1e9).
-                # If the sender timestamp is NOT epoch-like (e.g. seconds since start),
-                # we keep ts_source="arrival" and use local arrival time for alignment.
-                if ts_sender > 1e8:
-                    ts_source = "sender"
-                    slam_ts = ts_sender
-                else:
-                    slam_ts = time.time()
-            else:
-                slam_ts = time.time()
-            if SLAM_POSE_SCALE != 1.0:
-                x *= SLAM_POSE_SCALE
-                y *= SLAM_POSE_SCALE
-                z *= SLAM_POSE_SCALE
-            latest_pose.update(
-                {
-                    "x": x,
-                    "y": y,
-                    "z": z,
-                    "yaw": yaw,
-                    "ts": float(slam_ts),
-                    "ts_source": ts_source,
-                    "ts_sender": ts_sender,
-                }
-            )
-            _append_trajectory_point(x, y, z)
-            _udp_packets += 1
-            _last_udp_time = time.time()
-        except:
-            pass
+        data, sender = sock.recvfrom(65535)
+        if not _sender_allowed(sender[0]):
+            continue
+        # drone_motion navigates on the same stream (see SLAM_POSE_FWD_PORT there).
+        if SLAM_POSE_FWD_PORT > 0:
+            try:
+                fwd.sendto(data, (SLAM_POSE_FWD_IP, SLAM_POSE_FWD_PORT))
+            except OSError:
+                pass
+        d = parse_slam_packet(data, default_frame=default_frame)
+        if d is None:
+            continue
+        x, y, z = d["x"] * SLAM_POSE_SCALE, d["y"] * SLAM_POSE_SCALE, d["z"] * SLAM_POSE_SCALE
+        latest_pose.update(
+            {
+                "x": x,
+                "y": y,
+                "z": z,
+                "yaw": d["yaw"],
+                # "sender" when the packet carries an epoch timestamp, else local arrival time.
+                "ts": d["ts"],
+                "ts_source": d["ts_source"],
+                "ts_sender": d["ts_sender"],
+                "frame": d["frame"],
+                "quat": d["quat"],
+            }
+        )
+        _append_trajectory_point(x, y, z)
+        _udp_packets += 1
+        _last_udp_time = time.monotonic()
 
 def start_udp_listener():
     global _listener_started, _listener_thread

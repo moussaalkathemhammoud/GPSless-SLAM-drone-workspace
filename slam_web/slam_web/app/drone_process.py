@@ -35,7 +35,7 @@ def start_drone():
             pass
 
     DRONE_PROC = subprocess.Popen(
-        [sys.executable, "app/drone_motion.py"],
+        [sys.executable, "-m", "app.drone_motion"],
         cwd=str(BASE_DIR),
         preexec_fn=os.setsid
     )

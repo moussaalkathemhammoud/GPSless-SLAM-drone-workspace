@@ -35,6 +35,19 @@ static void signalHandler(int)
 {
     g_stop = true;
 }
+
+// Network endpoints come from the same env vars slam_web uses (defaults assume WSL mirrored networking).
+static std::string envOr(const char* name, const std::string& fallback)
+{
+    const char* v = std::getenv(name);
+    return (v && std::strlen(v)) ? std::string(v) : fallback;
+}
+static int envIntOr(const char* name, int fallback)
+{
+    const char* v = std::getenv(name);
+    return (v && std::strlen(v)) ? std::atoi(v) : fallback;
+}
+
 int createUdpRecvSocket(int port)
 {
     int sock = socket(AF_INET, SOCK_DGRAM, 0);
@@ -119,16 +132,17 @@ int main(int argc, char** argv)
     );
 
     sockaddr_in udp_addr;
-    int udp_sock = createUdpSocket("127.0.0.1", 5005, udp_addr);
+    int udp_sock = createUdpSocket(envOr("SLAM_UDP_IP", "127.0.0.1"), envIntOr("SLAM_UDP_PORT", 5005), udp_addr);
 
     // ✅ Step 2.1: stable origin (set once on first valid pose)
     
 
     // ---------- Connect to AirSim ----------
-    msr::airlib::MultirotorRpcLibClient client("172.20.144.1");
+    const std::string airsim_ip = envOr("AIRSIM_IP", "127.0.0.1");
+    msr::airlib::MultirotorRpcLibClient client(airsim_ip);
     client.confirmConnection();
 
-    cout << "Connected to AirSim" << endl;
+    cout << "Connected to AirSim at " << airsim_ip << endl;
 
     // AirSim camera selection:
     // Prefer explicit names (stable) over numeric indices (order-dependent).
@@ -152,7 +166,7 @@ int main(int argc, char** argv)
     auto t0 = std::chrono::steady_clock::now();
     auto last_print = t0;
     int frame_count = 0;
-    int cmd_sock = createUdpRecvSocket(6007);
+    int cmd_sock = createUdpRecvSocket(envIntOr("SLAM_CMD_PORT", 6007));
 bool localization_only = false;
 auto last_dump = std::chrono::steady_clock::now();
 
@@ -234,8 +248,9 @@ if (n > 0) {
 
         Sophus::SE3f Tcw = SLAM.TrackStereo(left, right, t);
 
-        // Keep your “valid pose” check style
-	if (!Tcw.matrix().isZero())
+        // Only publish while tracking: when lost ORB-SLAM3 returns a stale/identity pose, and
+        // navigation must see the stream go silent instead (drone_motion then falls back / holds).
+	if (!Tcw.matrix().isZero() && SLAM.GetTrackingState() == ORB_SLAM3::Tracking::OK)
 {
     Sophus::SE3f Twc = Tcw.inverse();
     Eigen::Vector3f p = Twc.translation();
@@ -256,21 +271,17 @@ if (n > 0) {
     float map_y = z * MAP_SCALE;
 
 
-	    Eigen::Matrix3f R = Twc.rotationMatrix();
-	    float yaw = atan2(R(1,0), R(0,0));
+	    (void)map_x; (void)map_y;
+	    // Full camera orientation (camera optical frame, world = first camera frame).
+	    Eigen::Quaternionf q = Twc.unit_quaternion();
 
-	    char buffer[128];
-	    // IMPORTANT:
-	    // Send an epoch timestamp for time-aligning SLAM poses with AirSim poses.
-	    // Format expected by slam_web UDP listener:
-	    //   sx sy sz yaw slam_ts [optional extras...]
-	    // slam_ts is seconds since epoch (double), comparable to Python time.time().
+	    char buffer[256];
+	    // slam_web pose packet v2 (see slam_web/app/slam_packet.py).
+	    // ts is seconds since epoch, comparable to Python time.time() for pairing with vehicle poses.
 	    double slam_ts = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
 	    snprintf(buffer, sizeof(buffer),
-	         "%.3f %.3f %.3f %.3f %.6f %.1f %.1f",
-	         x, y, z, yaw,
-	         slam_ts,
-	         map_x, map_y);
+	         "{\"v\":2,\"frame\":\"cam_rdf\",\"p\":[%.4f,%.4f,%.4f],\"q\":[%.6f,%.6f,%.6f,%.6f],\"ts\":%.6f}",
+	         x, y, z, q.x(), q.y(), q.z(), q.w(), slam_ts);
 
 
     sendto(

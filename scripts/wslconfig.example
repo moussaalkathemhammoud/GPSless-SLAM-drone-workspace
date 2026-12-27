@@ -1,0 +1,5 @@
+# Add to C:\Users\<you>\.wslconfig, then run `wsl --shutdown` from Windows.
+# Mirrored networking lets AirSim (Windows) and PX4/slam_web (WSL) reach each other on 127.0.0.1,
+# so no IP addresses change between reboots.
+[wsl2]
+networkingMode=mirrored

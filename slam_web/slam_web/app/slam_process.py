@@ -4,19 +4,15 @@ import os
 import time
 from pathlib import Path
 
+from .slam_backend import get_backend
+
 BASE_DIR = Path(__file__).resolve().parent.parent  # ~/slam_web
 
 slam_process = None
 
-ORB_SLAM3_ROOT = os.path.expanduser("~/ORB_SLAM3")
-
-SLAM_CMD = [
-    "./Examples_old/Stereo-Inertial/airsim_stereo_bridge",
-    "Vocabulary/ORBvoc.txt",
-    "Examples_old/Stereo-Inertial/Stereo-Airsim.yaml"
-]
-
-LOG_PATH = os.path.join(ORB_SLAM3_ROOT, "slam.log")
+# Selected by SLAM_BACKEND (lio_sam | orb_slam3), see slam_backend.py.
+BACKEND = get_backend()
+LOG_PATH = str(BACKEND.log_path)
 _slam_log_fh = None
 
 
@@ -33,32 +29,36 @@ def start_slam():
         # stale handle (process exited)
         slam_process = None
 
-    os.makedirs(ORB_SLAM3_ROOT, exist_ok=True)
+    os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
     _slam_log_fh = open(LOG_PATH, "a", buffering=1)
-    slam_process = subprocess.Popen(
-        SLAM_CMD,
-        cwd=ORB_SLAM3_ROOT,
-        stdout=_slam_log_fh,
-        stderr=_slam_log_fh,
-        preexec_fn=os.setsid
-    )
+    try:
+        slam_process = subprocess.Popen(
+            BACKEND.cmd,
+            cwd=str(BACKEND.cwd),
+            stdout=_slam_log_fh,
+            stderr=_slam_log_fh,
+            preexec_fn=os.setsid
+        )
+    except OSError as e:
+        return {"ok": False, "msg": f"SLAM ({BACKEND.name}) failed to start: {e}", "log": LOG_PATH}
 
     # Quick health check: if it exits immediately, surface it.
-    time.sleep(0.2)
+    # (run_lio_sam.sh needs about a second to find out that ROS 2 / Docker are missing.)
+    time.sleep(1.5 if BACKEND.name == "lio_sam" else 0.2)
     rc = slam_process.poll()
     if rc is not None:
         pid = slam_process.pid
         slam_process = None
         return {
             "ok": False,
-            "msg": f"SLAM failed to start (exit code {rc})",
+            "msg": f"SLAM ({BACKEND.name}) failed to start (exit code {rc})",
             "slam_pid": pid,
             "log": LOG_PATH,
         }
 
     return {
         "ok": True,
-        "msg": "SLAM started",
+        "msg": f"SLAM ({BACKEND.name}) started",
         "slam_pid": slam_process.pid,
         "log": LOG_PATH,
     }
@@ -68,7 +68,14 @@ def stop_slam():
     global slam_process, _slam_log_fh
 
     if slam_process:
-        os.killpg(os.getpgid(slam_process.pid), signal.SIGINT)
+        try:
+            os.killpg(os.getpgid(slam_process.pid), signal.SIGINT)
+            # Give SLAM a moment to save its outputs, then make sure it is gone.
+            slam_process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            os.killpg(os.getpgid(slam_process.pid), signal.SIGKILL)
+        except ProcessLookupError:
+            pass
         slam_process = None
     if _slam_log_fh:
         try:
@@ -83,6 +90,7 @@ def slam_status():
     returncode = None if running or slam_process is None else slam_process.poll()
     return {
         "running": running,
+        "backend": BACKEND.name,
         "pid": None if slam_process is None else slam_process.pid,
         "returncode": returncode,
         "log": LOG_PATH

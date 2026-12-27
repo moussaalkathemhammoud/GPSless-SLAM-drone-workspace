@@ -1,7 +1,7 @@
-import socket, json
+import socket, json, os
 
-DRONE_CMD_IP = "127.0.0.1"
-DRONE_CMD_PORT = 6006
+DRONE_CMD_IP = os.getenv("DRONE_CMD_IP", "127.0.0.1")
+DRONE_CMD_PORT = int(os.getenv("DRONE_CMD_PORT", "6006"))
 
 def _send(msg: dict):
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -9,6 +9,10 @@ def _send(msg: dict):
 
 def send_hover():
     _send({"type": "hover"})
+
+def send_slam_reset():
+    # New SLAM session: drone_motion re-anchors its nav frame on the next SLAM pose.
+    _send({"type": "slam_reset"})
 
 def send_drone_mode(mode: str):
     _send({"type": "mode", "mode": mode})
